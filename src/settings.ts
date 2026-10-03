@@ -2,6 +2,7 @@ import { config } from 'dotenv'
 import { resolve } from 'path'
 import pino from 'pino'
 import type { CorsOptions } from 'cors'
+import { warnInsecureDefaults } from './lib/insecureDefaults'
 
 // Logger for settings validation (before main logger is configured)
 const logger = pino({
@@ -65,6 +66,9 @@ export const SECRET_KEY = process.env.SECRET_KEY || 'UNSAFE_DEFAULT_SECRET_KEY'
 if (!process.env.SECRET_KEY && IS_DEVELOPMENT) {
   logger.warn('Using default SECRET_KEY in development. Set SECRET_KEY in .env for production.')
 }
+
+// Avisar (sin impedir el arranque) si en producción se usan valores por defecto inseguros
+warnInsecureDefaults(process.env, logger)
 
 // Superadmin defaults
 export const SUPERADMIN_EMAIL = process.env.SUPERADMIN_EMAIL || 'superadmin@test.com'
