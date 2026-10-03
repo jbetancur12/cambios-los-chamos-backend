@@ -1,0 +1,11 @@
+# Permisos mínimos para que Jenkins pueda desplegar. Se instala en /etc/sudoers.d/jenkins-deploy
+# (permisos 0440, dueño root) y se valida con:  sudo visudo -cf /etc/sudoers.d/jenkins-deploy
+#
+# Jenkins solo puede ejecutar ESTOS scripts, con estos argumentos exactos. No obtiene una terminal ni
+# puede ejecutar nada más como root.
+jenkins ALL=(root) NOPASSWD: /usr/local/bin/deploy-all.sh
+jenkins ALL=(root) NOPASSWD: /usr/local/bin/deploy-backend.sh
+jenkins ALL=(root) NOPASSWD: /usr/local/bin/deploy-frontend.sh
+jenkins ALL=(root) NOPASSWD: /usr/local/bin/predeploy-backup.sh
+jenkins ALL=(root) NOPASSWD: /usr/local/bin/preview-deploy.sh
+jenkins ALL=(root) NOPASSWD: /usr/local/bin/preview-deploy.sh migrations-count
