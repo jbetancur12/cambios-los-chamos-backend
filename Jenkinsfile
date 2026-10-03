@@ -40,8 +40,8 @@ pipeline {
     )
     string(
       name: 'HEALTH_URL',
-      defaultValue: 'https://api.cambiosloschamo.com/health',
-      description: 'URL que debe responder 200 después del deploy del backend'
+      defaultValue: 'https://app.cambiosloschamo.com/api/health',
+      description: 'Health del backend: debe responder 200 con "status":"ok" en el cuerpo (no basta el código: /health sin /api devuelve el HTML del frontend)'
     )
   }
 
@@ -160,7 +160,8 @@ pipeline {
       steps {
         retry(5) {
           sleep(time: 6, unit: 'SECONDS')
-          sh "curl -fsS --max-time 10 '${params.HEALTH_URL}' > /dev/null"
+          // Se exige el JSON del backend, no solo HTTP 200: Nginx devuelve 200 con el HTML del frontend en rutas que no existen
+          sh "curl -fsS --max-time 10 '${params.HEALTH_URL}' | grep -q '\"status\":\"ok\"'"
         }
         echo 'El backend responde. Revisa también Cobranzas y Giros en la app.'
       }
