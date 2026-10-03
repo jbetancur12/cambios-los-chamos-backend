@@ -4,7 +4,7 @@ import { Product } from '../entities/Product'
 import { ProductPresentation } from '../entities/ProductPresentation'
 import { ProductTransaction, ProductTransactionType, PaymentMethod, TransactionStatus } from '../entities/ProductTransaction'
 import { User, UserRole } from '../entities/User'
-import { wrap, LockMode } from '@mikro-orm/core'
+import { LockMode } from '@mikro-orm/core'
 
 class ProductTransactionService {
 

@@ -21,7 +21,7 @@ API RESTful para el sistema de gestión de remesas y cambios de divisas "Cambios
 - Node.js (v18 o superior recomendado)
 - PostgreSQL
 - MinIO (o credenciales de S3 compatible)
-- Redis (para colas y caché, si aplica)
+- Redis (adaptador de Socket.IO para varios procesos)
 
 ## 📦 Instalación
 
@@ -75,3 +75,28 @@ El proyecto utiliza **MikroORM** para la gestión de la base de datos.
 - **Linting:** `npm run lint`
 - **Formateo:** `npm run format`
 - **Chequeo de Tipos:** `npm run ts-check`
+
+## ✅ Pruebas
+
+Pruebas de integración contra una base PostgreSQL aparte (`cambios_los_chamos_test`, nunca la de desarrollo):
+
+- Ejecutar toda la suite: `npm test` (tarda varios minutos). Filtrar por archivo: `npm test giro.create`
+- Verificar tipos de `src/` y `tests/`: `npm run test:check`
+
+Más detalles en `tests/README.md`.
+
+## 💳 Módulo de cobranzas
+
+Gestión de clientes, préstamos, cuotas, pagos y mora (solo para `SUPER_ADMIN`). Para cargar datos de ejemplo
+(clientes y préstamos ficticios) en una base local:
+
+```bash
+npm run seed:cobranzas
+```
+
+Solo son datos de ejemplo: **no usar en producción**.
+
+## 🔌 Redis
+
+Redis se usa para el adaptador de Socket.IO, de modo que los eventos en tiempo real funcionen con varios
+procesos de PM2. Configurar `REDIS_URL` (por defecto `redis://localhost:6379`).

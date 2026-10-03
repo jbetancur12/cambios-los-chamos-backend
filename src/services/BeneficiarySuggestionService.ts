@@ -195,7 +195,6 @@ export class BeneficiarySuggestionService {
 
     // Normalize search term to be accent-insensitive
     const normalizedSearch = normalizeText(searchTerm)
-    const searchPattern = `%${normalizedSearch}%`
 
     const where: FilterQuery<BeneficiarySuggestion> = {
       user: userId,

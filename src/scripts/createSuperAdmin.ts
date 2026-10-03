@@ -1,5 +1,4 @@
 import 'reflect-metadata'
-import { MikroORM } from '@mikro-orm/core'
 import { initDI, DI } from '@/di'
 import { UserRole } from '../entities/User'
 import { makePassword } from '../lib/passwordUtils'
@@ -10,7 +9,6 @@ const SUPERADMIN_PASSWORD = '12345678' // Change this!
 
 const createSuperAdmin = async () => {
   await initDI()
-  const em = DI.orm.em.fork()
 
   try {
     const existing = await DI.users.findOne({ email: SUPERADMIN_EMAIL })

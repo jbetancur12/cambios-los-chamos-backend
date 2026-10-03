@@ -4,7 +4,6 @@ import {
   WHATSAPP_API_VERSION,
   WHATSAPP_ENABLED,
   WHATSAPP_LANGUAGE_CODE,
-  WHATSAPP_AUTOREPLY_MESSAGE,
 } from '@/settings'
 import { logger } from '@/lib/logger'
 
