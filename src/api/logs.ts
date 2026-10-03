@@ -10,7 +10,6 @@ import { logger } from '@/lib/logger'
 export const logsRouter = express.Router({ mergeParams: true })
 
 const LOG_DIR = path.join(process.cwd(), 'logs')
-const BASE_LOG_FILENAME = 'app.log'
 
 // Helper function to find the latest log file
 function getLatestLogFile(): string | null {

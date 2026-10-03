@@ -1,6 +1,6 @@
 import express, { Request, Response } from 'express'
 import { requireRole } from '@/middleware/authMiddleware'
-import { UserRole, User } from '@/entities/User'
+import { UserRole } from '@/entities/User'
 import { ApiResponse } from '@/lib/apiResponse'
 import { auditService } from '@/services/AuditService'
 import { DI } from '@/di'

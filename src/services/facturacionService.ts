@@ -62,8 +62,6 @@ export const facturacionService = {
   async emitirFactura(giro: Giro, customer?: CustomerInvoiceData, billingType: 'STANDARD' | 'MANDATO' = 'STANDARD', mandanteIdentification?: string) {
     const token = await this.getAccessToken()
 
-    const todayDate = new Date().toISOString().split('T')[0]
-
     // Construir el objeto cliente (API V1). Campos _id, identificación como
     // entero (3=CC, 4=CE, 6=NIT) y tributo de cliente "21" (IVA) según el ejemplo V1.
     let customerData: any

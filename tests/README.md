@@ -29,6 +29,26 @@ the improvement report. It does not break the run; when the bug is fixed the tes
 
 ## What is covered
 
-- `giro.create.test.ts`: minorista discount and balance in favor, insufficient credit, profit split, admin
-  giros, assignment in turns, and concurrent giros.
-- `giro.lifecycle.test.ts`: execute, return and cancel, with the resulting minorista and bank account balances.
+- `autenticacion.test.ts`: login, tokens de sesión y `GET /user/me`, cambio y recuperación de contraseña, y
+  creación de usuarios.
+- `cobranzas.test.ts`: cálculo de cuotas y fechas, préstamos, pagos y cronograma, mora ("Por cobrar"), edición y
+  anulación de préstamos, y clientes.
+- `cobranzas.seed.test.ts`: el seeder de datos de ejemplo de cobranzas (volumen, mora, pagos históricos,
+  idempotencia y error sin superadmin).
+- `giro.creacion.test.ts`: `POST /giro/create` por HTTP (bolívares según la moneda, tasa aplicada, ganancia,
+  permisos y validaciones), pago móvil y recarga.
+- `giro.create.test.ts`: crear giro a nivel de servicio: saldo del minorista, crédito insuficiente, ganancia y
+  asignación por turnos.
+- `giro.lifecycle.test.ts`: ejecutar, devolver, editar (reenviar), cancelar y acciones simultáneas, con los
+  saldos resultantes del minorista y de las cuentas bancarias.
+- `giro.permissions.test.ts`: quién puede leer, editar, ejecutar, devolver, cancelar y reasignar giros, y quién
+  puede leer datos de minoristas.
+- `insecureDefaults.test.ts`: el aviso en producción cuando se usan valores por defecto inseguros (sin imprimir
+  valores).
+- `notificaciones.test.ts`: limpieza de tokens FCM: solo se borran los tokens que Firebase declara inválidos o no
+  registrados, no los fallos pasajeros ni los de otro usuario.
+- `saldos-minorista.test.ts`: recargas y ajustes, pago de deuda, cupo de crédito y libro de movimientos.
+- `sugerencias.test.ts`: guardado, lista y búsqueda de sugerencias de beneficiarios por usuario, API, guardado al
+  crear el giro y registro de auditoría.
+- `transferencistas.test.ts`: siempre al menos un transferencista disponible, reasignación de giros, rehabilitar
+  transferencistas y giros en procesamiento.

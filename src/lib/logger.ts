@@ -1,5 +1,5 @@
 import pino from 'pino'
-import { IS_DEVELOPMENT, LOG_LEVEL } from '@/settings'
+import { LOG_LEVEL } from '@/settings'
 
 /*
  * Serializers to redact sensitive information from logs
@@ -44,27 +44,6 @@ const redactPaths = [
   'stripe_key',
   'stripe_secret',
 ]
-
-const consoleLogger = {
-  info: (...args: unknown[]) => {
-    console.log(...args)
-  },
-  error: (...args: unknown[]) => {
-    console.error(...args)
-  },
-  warn: (...args: unknown[]) => {
-    console.warn(...args)
-  },
-  debug: (...args: unknown[]) => {
-    console.debug(...args)
-  },
-  trace: (...args: unknown[]) => {
-    console.trace(...args)
-  },
-  fatal: (...args: unknown[]) => {
-    console.error(...args)
-  },
-}
 
 /**
  * Create the base Pino logger instance

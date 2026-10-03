@@ -21,7 +21,6 @@ class MinIOService {
   private publicMinioClient: Client
   private readonly ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'application/pdf']
   private readonly MAX_FILE_SIZE = 10 * 1024 * 1024 // 10MB
-  private readonly THUMBNAIL_SIZE = 200
 
   constructor() {
     const accessKey = process.env.MINIO_ACCESS_KEY || 'admin'
