@@ -1,7 +1,11 @@
 import { Server as SocketIOServer, Socket } from 'socket.io'
 import { Giro } from '@/entities/Giro'
-import { UserRole } from '@/entities/User'
+import { User, UserRole } from '@/entities/User'
 import { MinoristaTransaction } from '@/entities/MinoristaTransaction'
+import { DI } from '@/di'
+import { verifyAccessToken } from '@/lib/tokenUtils'
+import { isTokenRevoked } from '@/lib/revokedTokens'
+import { logger } from '@/lib/logger'
 
 interface ConnectedUser {
   socketId: string
@@ -11,52 +15,103 @@ interface ConnectedUser {
   transferencistaId?: string
 }
 
+const readCookie = (header: string | undefined, name: string): string | undefined => {
+  if (!header) return undefined
+  const part = header.split(';').find((c) => c.trim().startsWith(name + '='))
+  return part ? decodeURIComponent(part.trim().slice(name.length + 1)) : undefined
+}
+
 export class GiroSocketManager {
   private io: SocketIOServer
   private connectedUsers: Map<string, ConnectedUser> = new Map()
 
   constructor(io: SocketIOServer) {
     this.io = io
+    this.setupAuthentication()
     this.setupConnectionHandlers()
+  }
+
+  /**
+   * La identidad sale del JWT del handshake (auth.token o cookie accessToken), nunca de lo que diga el cliente.
+   * Sin un token válido la conexión se rechaza.
+   */
+  private setupAuthentication() {
+    this.io.use(async (socket, next) => {
+      try {
+        const authToken = socket.handshake.auth?.token
+        const token: string | undefined =
+          typeof authToken === 'string' && authToken ? authToken : readCookie(socket.handshake.headers.cookie, 'accessToken')
+        const decoded = token ? verifyAccessToken(token) : null
+        if (!token || !decoded) return next(new Error('UNAUTHORIZED'))
+        if (await isTokenRevoked(token)) return next(new Error('UNAUTHORIZED'))
+
+        const user = await DI.orm.em
+          .fork()
+          .findOne(User, { email: decoded.email }, { populate: ['minorista', 'transferencista'] })
+        if (!user || user.deletedAt) return next(new Error('UNAUTHORIZED'))
+
+        const identity: Omit<ConnectedUser, 'socketId'> = {
+          userId: user.id,
+          role: user.role,
+          minoristaId: user.minorista?.id,
+          transferencistaId: user.transferencista?.id,
+        }
+        socket.data.user = identity
+        next()
+      } catch (err) {
+        logger.error({ err }, '[SOCKET] Error autenticando conexión')
+        next(new Error('UNAUTHORIZED'))
+      }
+    })
   }
 
   private setupConnectionHandlers() {
     this.io.on('connection', (socket: Socket) => {
-      // Evento: Usuario se conecta y proporciona su información
-      socket.on(
-        'user:connected',
-        (data: { userId: string; role: UserRole; minoristaId?: string; transferencistaId?: string }) => {
-          this.connectedUsers.set(socket.id, {
-            socketId: socket.id,
-            userId: data.userId,
-            role: data.role,
-            minoristaId: data.minoristaId,
-            transferencistaId: data.transferencistaId,
-          })
+      const identity = socket.data.user as Omit<ConnectedUser, 'socketId'>
+      this.connectedUsers.set(socket.id, { socketId: socket.id, ...identity })
 
-          // Unir a rooms basadas en rol (se sincronizan vía Redis)
-          if (data.role === UserRole.SUPER_ADMIN || data.role === UserRole.ADMIN) {
-            socket.join('admins')
-          }
+      // Salas según la identidad verificada (se sincronizan vía Redis)
+      socket.join('user:' + identity.userId)
+      if (identity.role === UserRole.SUPER_ADMIN || identity.role === UserRole.ADMIN) {
+        socket.join('admins')
+      }
+      if (identity.minoristaId) socket.join('minorista:' + identity.minoristaId)
+      if (identity.transferencistaId) socket.join('transferencista:' + identity.transferencistaId)
 
-          if (data.minoristaId) {
-            socket.join(`minorista:${data.minoristaId}`)
-          }
+      // Compatibilidad: los clientes viejos todavía mandan este evento; se ignora porque la identidad ya es la del token
+      socket.on('user:connected', () => undefined)
 
-          if (data.transferencistaId) {
-            socket.join(`transferencista:${data.transferencistaId}`)
-          }
-        }
-      )
-
-      // Evento: Usuario se desconecta
       socket.on('disconnect', () => {
-        const user = this.connectedUsers.get(socket.id)
-        if (user) {
-          this.connectedUsers.delete(socket.id)
-        }
+        this.connectedUsers.delete(socket.id)
       })
     })
+  }
+
+  /**
+   * Emite un evento de giro solo a quien le corresponde: admins (todo), el minorista dueño (sin la ganancia del
+   * sistema) y los transferencistas del giro, el actual y el anterior si lo hubo (sin ganancias).
+   */
+  private emitToGiroAudience(
+    event: string,
+    giro: Giro,
+    extra: Record<string, unknown> = {},
+    previousTransferencistaId?: string
+  ) {
+    const transferencistaIds = [giro.transferencista?.id, previousTransferencistaId].filter(
+      (id, i, all): id is string => !!id && all.indexOf(id) === i
+    )
+    const full = this.serializeGiro(giro)
+    const timestamp = new Date().toISOString()
+    const { systemProfit: _systemProfit, ...forMinorista } = full
+    const { minoristaProfit: _minoristaProfit, ...forTransferencista } = forMinorista
+
+    this.io.to('admins').emit(event, { giro: full, ...extra, timestamp })
+    if (giro.minorista?.id) {
+      this.io.to('minorista:' + giro.minorista.id).emit(event, { giro: forMinorista, ...extra, timestamp })
+    }
+    for (const id of transferencistaIds) {
+      this.io.to('transferencista:' + id).emit(event, { giro: forTransferencista, ...extra, timestamp })
+    }
   }
 
   /**
@@ -64,13 +119,7 @@ export class GiroSocketManager {
    * Filtrado por rol: MINORISTA solo ve sus propios giros, TRANSFERENCISTA solo los asignados
    */
   broadcastGiroCreated(giro: Giro) {
-    const payload = {
-      giro: this.serializeGiro(giro),
-      timestamp: new Date().toISOString(),
-    }
-
-    // Enviar a TODOS los usuarios conectados (se sincroniza vía Redis entre procesos)
-    this.io.emit('giro:created', payload)
+    this.emitToGiroAudience('giro:created', giro)
   }
 
   /**
@@ -78,67 +127,36 @@ export class GiroSocketManager {
    * Filtrado por rol: MINORISTA solo su giro, TRANSFERENCISTA solo asignado
    */
   broadcastGiroUpdated(giro: Giro, changeType: 'rate' | 'status' | 'beneficiary' | 'other' = 'other') {
-    const payload = {
-      giro: this.serializeGiro(giro),
-      changeType,
-      timestamp: new Date().toISOString(),
-    }
-
-    // Enviar a TODOS los usuarios conectados (se sincroniza vía Redis entre procesos)
-    this.io.emit('giro:updated', payload)
+    this.emitToGiroAudience('giro:updated', giro, { changeType })
   }
 
   /**
    * Emitir evento cuando se devuelve un giro
    */
   broadcastGiroReturned(giro: Giro, reason: string) {
-    const payload = {
-      giro: this.serializeGiro(giro),
-      reason,
-      timestamp: new Date().toISOString(),
-    }
-
-    // Enviar a TODOS los usuarios conectados
-    this.io.emit('giro:returned', payload)
+    this.emitToGiroAudience('giro:returned', giro, { reason })
   }
 
   /**
    * Emitir evento cuando se ejecuta un giro
    */
   broadcastGiroExecuted(giro: Giro) {
-    const payload = {
-      giro: this.serializeGiro(giro),
-      timestamp: new Date().toISOString(),
-    }
-
-    // Enviar a TODOS los usuarios conectados
-    this.io.emit('giro:executed', payload)
+    this.emitToGiroAudience('giro:executed', giro)
   }
 
   /**
    * Emitir evento cuando se marca giro como procesando
    */
   broadcastGiroProcessing(giro: Giro) {
-    const payload = {
-      giro: this.serializeGiro(giro),
-      timestamp: new Date().toISOString(),
-    }
-
-    // Enviar a TODOS los usuarios conectados
-    this.io.emit('giro:processing', payload)
+    this.emitToGiroAudience('giro:processing', giro)
   }
 
   /**
    * Emitir evento cuando se reasigna un giro
    */
-  broadcastGiroAssigned(giro: Giro) {
-    const payload = {
-      giro: this.serializeGiro(giro),
-      timestamp: new Date().toISOString(),
-    }
-
-    // Enviar a TODOS los usuarios conectados
-    this.io.emit('giro:assigned', payload)
+  broadcastGiroAssigned(giro: Giro, previousTransferencistaId?: string) {
+    // El transferencista anterior también recibe el evento, para ver el giro salir de su lista
+    this.emitToGiroAudience('giro:assigned', giro, {}, previousTransferencistaId)
   }
 
   /**
@@ -197,14 +215,13 @@ export class GiroSocketManager {
    * Nota: Esta función solo recibe giroId, así que envía a admins
    * Para incluir minorista/transferencista, actualizar con giro completo
    */
-  broadcastGiroDeleted(giroId: string) {
-    const payload = {
-      giroId,
-      timestamp: new Date().toISOString(),
+  broadcastGiroDeleted(giroId: string, audience: { minoristaId?: string; transferencistaId?: string } = {}) {
+    const payload = { giroId, timestamp: new Date().toISOString() }
+    this.io.to('admins').emit('giro:deleted', payload)
+    if (audience.minoristaId) this.io.to('minorista:' + audience.minoristaId).emit('giro:deleted', payload)
+    if (audience.transferencistaId) {
+      this.io.to('transferencista:' + audience.transferencistaId).emit('giro:deleted', payload)
     }
-
-    // Enviar a TODOS los usuarios conectados
-    this.io.emit('giro:deleted', payload)
   }
 
   /**

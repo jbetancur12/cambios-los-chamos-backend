@@ -588,6 +588,10 @@ giroRouter.delete('/:giroId', requireAuth(), async (req: Request, res: Response)
     return res.status(401).json(ApiResponse.unauthorized())
   }
 
+  // Quién debe enterarse de que el giro desaparece (después de borrarlo ya no se puede consultar)
+  const before = await DI.orm.em.fork().findOne(Giro, { id: giroId })
+  const audience = { minoristaId: before?.minorista?.id, transferencistaId: before?.transferencista?.id }
+
   const result = await giroService.deleteGiro(giroId, user)
 
   if ('error' in result) {
@@ -605,7 +609,7 @@ giroRouter.delete('/:giroId', requireAuth(), async (req: Request, res: Response)
 
   // Emitir evento de WebSocket
   if (giroSocketManager) {
-    giroSocketManager.broadcastGiroDeleted(giroId)
+    giroSocketManager.broadcastGiroDeleted(giroId, audience)
   }
 
   res.json(ApiResponse.success({ message: 'Giro eliminado exitosamente' }))
@@ -628,6 +632,9 @@ giroRouter.post(
       return res.status(400).json(ApiResponse.validationError([{ field: 'newTransferencistaId', message: 'El ID del nuevo transferencista es requerido' }]))
     }
 
+    // El transferencista que tenía el giro también debe verlo salir de su lista
+    const previousTransferencistaId = (await DI.orm.em.fork().findOne(Giro, { id: giroId }))?.transferencista?.id
+
     const result = await giroService.reassignGiro(giroId, newTransferencistaId, user)
 
     if ('error' in result) {
@@ -647,7 +654,7 @@ giroRouter.post(
 
     // Emitir evento de WebSocket para actualizar listas
     if (giroSocketManager) {
-      giroSocketManager.broadcastGiroAssigned(result)
+      giroSocketManager.broadcastGiroAssigned(result, previousTransferencistaId)
     }
 
     res.json(ApiResponse.success({ giro: result, message: 'Giro reasignado exitosamente' }))

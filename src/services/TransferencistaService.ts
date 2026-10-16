@@ -159,7 +159,7 @@ class TransferencistaService {
         if (giroSocketManager) {
           logger.info(`Broadcasting ${redistribution.reassignedGiros.length} reassigned giros via WebSocket`)
           for (const giro of redistribution.reassignedGiros) {
-            giroSocketManager.broadcastGiroAssigned(giro)
+            giroSocketManager.broadcastGiroAssigned(giro, transferencistaId)
           }
         } else {
           logger.warn('giroSocketManager is undefined during redistribution broadcast')
