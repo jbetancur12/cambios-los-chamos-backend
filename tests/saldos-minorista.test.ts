@@ -183,18 +183,17 @@ describe('Saldos del minorista: recargas, ajustes, pago de deuda, cupo y libro d
       assert.deepEqual(await estado(w.m.minorista.id), { disponible: 100_000, aFavor: 0, cupo: 100_000 })
     })
 
-    dbTest('pagar más que la deuda manda el exceso al saldo a favor y lo deja en dos movimientos', async () => {
+    dbTest('pagar más que la deuda manda el exceso al saldo a favor, todo en un solo movimiento', async () => {
       const w = await escenario({ availableCredit: 60_000 })
 
       await pagar({ as: w.admin }, w.m.minorista.id, 50_000)
 
       assert.deepEqual(await estado(w.m.minorista.id), { disponible: 100_000, aFavor: 10_000, cupo: 100_000 })
       const movimientos = await libro(w.m.minorista.id)
-      assert.equal(movimientos.length, 2, 'uno por la deuda y otro por el exceso')
-      assert.deepEqual(
-        movimientos.map((t) => Number(t.amount)).sort((a, b) => a - b),
-        [10_000, 40_000]
-      )
+      assert.equal(movimientos.length, 1, 'un pago es un solo movimiento: ya no se parte en deuda y exceso')
+      assert.equal(Number(movimientos[0].amount), 50_000)
+      assert.equal(Number(movimientos[0].availableCredit), 100_000)
+      assert.equal(Number(movimientos[0].currentBalanceInFavor), 10_000)
     })
 
     dbTest('un minorista puede pagar su propia deuda', async () => {

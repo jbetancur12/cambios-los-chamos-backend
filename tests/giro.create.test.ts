@@ -95,19 +95,15 @@ describe('Crear giro', () => {
       assert.deepEqual(await minoristaState(w.minorista.id), { available: 50_000, inFavor: 0 })
     })
 
-    dbTest(
-      'cuenta el saldo a favor al validar que el minorista puede pagar el giro',
-      async () => {
-        // 50,000 of credit + 100,000 in favor can cover 80,000, but the pre-check only looks at the credit
-        const w = await world({ availableCredit: 50_000, creditBalance: 100_000 })
-        const result = await giroService.createGiro(
-          giroInput(w.bank, w.rate, { minoristaId: w.minorista.id, amountInput: 80_000, amountBs: 800 }),
-          w.user
-        )
-        assert.ok(!('error' in result), `error inesperado: ${JSON.stringify(result)}`)
-      },
-      { todo: 'Bug conocido (informe): createGiro revisa availableCredit sin contar creditBalance' }
-    )
+    dbTest('cuenta el saldo a favor al validar que el minorista puede pagar el giro', async () => {
+      // 50,000 of credit + 100,000 in favor can cover 80,000
+      const w = await world({ availableCredit: 50_000, creditBalance: 100_000 })
+      const result = await giroService.createGiro(
+        giroInput(w.bank, w.rate, { minoristaId: w.minorista.id, amountInput: 80_000, amountBs: 800 }),
+        w.user
+      )
+      assert.ok(!('error' in result), `error inesperado: ${JSON.stringify(result)}`)
+    })
 
     dbTest('dos giros simultáneos no pueden gastar el mismo crédito dos veces', async () => {
       const w = await world()

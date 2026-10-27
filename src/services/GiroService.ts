@@ -1238,8 +1238,13 @@ export class GiroService {
         knex.raw('count(*) as "count"'),
         knex.raw('coalesce(sum(amount_bs), 0) as "total_bs"'),
         knex.raw('coalesce(sum(commission), 0) as "total_commission"'),
-        knex.raw('coalesce(sum(system_profit), 0) as "total_system_profit"'),
-        knex.raw('coalesce(sum(minorista_profit), 0) as "total_minorista_profit"'),
+        // Los giros cancelados y devueltos se reembolsan: su ganancia se anula y no suma
+        knex.raw(
+          `coalesce(sum(case when g.status in ('CANCELADO', 'DEVUELTO') then 0 else system_profit end), 0) as "total_system_profit"`
+        ),
+        knex.raw(
+          `coalesce(sum(case when g.status in ('CANCELADO', 'DEVUELTO') then 0 else minorista_profit end), 0) as "total_minorista_profit"`
+        ),
         knex.raw('coalesce(sum(case when currency_input = \'COP\' then amount_input else 0 end), 0) as "total_cop"'),
       ])
 
