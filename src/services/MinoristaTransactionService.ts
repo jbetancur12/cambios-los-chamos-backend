@@ -9,6 +9,7 @@ import { Minorista } from '@/entities/Minorista'
 import { User } from '@/entities/User'
 import { EntityManager, FilterQuery, LockMode } from '@mikro-orm/core'
 import { giroSocketManager } from '@/websocket'
+import { normalizeBalances } from '@/lib/creditUtils'
 
 export interface CreateTransactionInput {
   minoristaId: string
@@ -83,7 +84,6 @@ export class MinoristaTransactionService {
     let balanceInFavorUsed = 0
     let creditUsed = 0
     let newBalanceInFavor = previousBalanceInFavorValue
-    let externalDebt = 0
 
     // Calcular nuevo balance según tipo de transacción
     switch (data.type) {
@@ -175,16 +175,12 @@ export class MinoristaTransactionService {
 
         // Paso 2: Descontar del crédito disponible
         if (remainingAmount > 0) {
-          if (remainingAmount <= previousAvailableCredit) {
-            creditUsed = remainingAmount
-            newAvailableCredit = previousAvailableCredit - remainingAmount
-            remainingAmount = 0
-          } else {
-            creditUsed = previousAvailableCredit
-            externalDebt = remainingAmount - previousAvailableCredit
-            newAvailableCredit = 0
-            remainingAmount = 0
+          // El giro no puede superar crédito disponible + saldo a favor (la ganancia no cuenta como fondos)
+          if (remainingAmount > previousAvailableCredit) {
+            return { error: 'INSUFFICIENT_BALANCE' }
           }
+          creditUsed = remainingAmount
+          newAvailableCredit = previousAvailableCredit - remainingAmount
         } else {
           newAvailableCredit = previousAvailableCredit
         }
@@ -200,14 +196,6 @@ export class MinoristaTransactionService {
           newBalanceInFavor += currentFunds - limit // Sumar al saldo a favor (que podría haber quedado > 0 o 0)
         } else {
           newAvailableCredit = currentFunds
-        }
-
-        // Validación: Si hay deuda externa, debe poder ser cubierta por la ganancia
-        // (La ganancia ya se sumó a newAvailable o newBalance)
-        if (externalDebt > 0) {
-          if (externalDebt > immediateProfit) {
-            return { error: 'INSUFFICIENT_BALANCE' }
-          }
         }
 
         minorista.creditBalance = newBalanceInFavor
@@ -243,6 +231,11 @@ export class MinoristaTransactionService {
         break
       }
     }
+
+    // Invariante: nunca debe quedar saldo a favor con deuda pendiente (el saldo cubre la deuda primero)
+    const normalized = normalizeBalances(creditLimit, newAvailableCredit, newBalanceInFavor)
+    newAvailableCredit = normalized.availableCredit
+    newBalanceInFavor = normalized.balanceInFavor
 
     // Calcular ganancia: 5% para DISCOUNT
     let profitEarned = 0
@@ -284,7 +277,6 @@ export class MinoristaTransactionService {
       balanceInFavorUsed: balanceInFavorUsed > 0 ? balanceInFavorUsed : undefined,
       creditUsed: creditUsed > 0 ? creditUsed : undefined,
       remainingBalance: newBalanceInFavor > 0 ? newBalanceInFavor : undefined,
-      externalDebt: externalDebt > 0 ? externalDebt : undefined,
       status: data.status || MinoristaTransactionStatus.COMPLETED,
       createdBy: data.createdBy,
       description: data.description,

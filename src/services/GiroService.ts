@@ -20,6 +20,7 @@ import { EntityManager, LockMode, FilterQuery } from '@mikro-orm/core'
 import { TransferencistaAssignmentTracker } from '@/entities/TransferencistaAssignmentTracker'
 import { notificationService } from '@/services/NotificationService'
 import { logger } from '@/lib/logger'
+import { getTotalAvailable } from '@/lib/creditUtils'
 import { whatsAppNotificationService } from '@/services/WhatsAppNotificationService'
 import { beneficiarySuggestionService } from '@/services/BeneficiarySuggestionService'
 import { AVAILABLE_TRANSFERENCISTA, isInTransferencistaPool } from '@/lib/transferencistaPool'
@@ -164,8 +165,8 @@ export class GiroService {
         return { error: 'MINORISTA_NOT_FOUND' }
       }
 
-      // Verificar balance ANTES de descontar
-      if (foundMinorista.availableCredit < data.amountInput) {
+      // Verificar balance ANTES de descontar (el descuento usa primero el saldo a favor y luego el crédito)
+      if (getTotalAvailable(foundMinorista) < data.amountInput) {
         return { error: 'INSUFFICIENT_BALANCE' }
       }
 
