@@ -2,6 +2,7 @@ import { DI } from '@/di'
 import { User, UserRole } from '@/entities/User'
 import { Minorista } from '@/entities/Minorista'
 import { makePassword } from '@/lib/passwordUtils'
+import { LockMode } from '@mikro-orm/core'
 import { getDebt } from '@/lib/creditUtils'
 import { minoristaTransactionService } from './MinoristaTransactionService'
 import { MinoristaTransactionType } from '@/entities/MinoristaTransaction'
@@ -268,12 +269,14 @@ export class MinoristaService {
   }
 
   /**
-   * Asigna un cupo de crédito a un minorista
-   * El crédito disponible se establece al valor del límite
+   * Asigna un cupo de crédito a un minorista.
+   * Lo ya usado (la deuda) se conserva: el crédito disponible sube o baja lo mismo que el cupo, y el cambio queda
+   * como un movimiento de ajuste en el libro. No se puede bajar el cupo por debajo de lo que ya usó.
    */
   async setCreditLimit(
     minoristaId: string,
-    creditLimit: number
+    creditLimit: number,
+    createdBy: User
   ): Promise<
     | {
         id: string
@@ -286,45 +289,60 @@ export class MinoristaService {
           email: string
         }
       }
-    | { error: 'MINORISTA_NOT_FOUND' }
+    | { error: 'MINORISTA_NOT_FOUND' | 'CREDIT_LIMIT_BELOW_USED' }
   > {
-    const minoristaRepo = DI.em.getRepository(Minorista)
+    try {
+      return await DI.em.transactional(async (em) => {
+        // Bloqueo para que un giro o un pago simultáneo no lea el cupo a medio cambiar
+        const minorista = await em
+          .getRepository(Minorista)
+          .findOne({ id: minoristaId }, { lockMode: LockMode.PESSIMISTIC_WRITE })
+        if (!minorista) {
+          return { error: 'MINORISTA_NOT_FOUND' as const }
+        }
+        await em.populate(minorista, ['user'])
 
-    const minorista = await minoristaRepo.findOne({ id: minoristaId }, { populate: ['user'] })
-    if (!minorista) {
-      return { error: 'MINORISTA_NOT_FOUND' }
-    }
+        const previousLimit = minorista.creditLimit
+        const delta = creditLimit - previousLimit
 
-    // Calcular el crédito usado actual (deuda)
-    const usedCredit = minorista.creditLimit - minorista.availableCredit
+        if (delta !== 0) {
+          minorista.creditLimit = creditLimit
+          await em.flush()
 
-    minorista.creditLimit = creditLimit
-    // El nuevo crédito disponible es el nuevo límite menos lo que ya se usó
-    minorista.availableCredit = creditLimit - usedCredit
+          // El disponible cambia lo mismo que el cupo, y el movimiento deja el registro de quién y cuándo
+          const adjustment = await minoristaTransactionService.createTransaction(
+            {
+              minoristaId,
+              amount: delta,
+              type: MinoristaTransactionType.ADJUSTMENT,
+              createdBy,
+              description: `Cambio de cupo: ${previousLimit} → ${creditLimit}`,
+            },
+            em
+          )
+          if ('error' in adjustment) {
+            // Lo que ya usó es mayor al cupo nuevo: se deshace el cambio de cupo
+            throw new Error('CREDIT_LIMIT_BELOW_USED')
+          }
+        }
 
-    // Si hay diferencia positiva, crear transacción de recarga
-    // if (creditLimit > oldCreditLimit) {
-    //   const difference = creditLimit - oldCreditLimit
-    //   await minoristaTransactionService.createTransaction({
-    //     minoristaId,
-    //     amount: difference,
-    //     type: MinoristaTransactionType.RECHARGE,
-    //     createdBy,
-    //   })
-    // }
-
-    await DI.em.persistAndFlush(minorista)
-
-    return {
-      id: minorista.id,
-      creditLimit: minorista.creditLimit,
-      availableCredit: minorista.availableCredit,
-      creditBalance: minorista.creditBalance,
-      user: {
-        id: minorista.user.id,
-        fullName: minorista.user.fullName,
-        email: minorista.user.email,
-      },
+        return {
+          id: minorista.id,
+          creditLimit: minorista.creditLimit,
+          availableCredit: minorista.availableCredit,
+          creditBalance: minorista.creditBalance,
+          user: {
+            id: minorista.user.id,
+            fullName: minorista.user.fullName,
+            email: minorista.user.email,
+          },
+        }
+      })
+    } catch (error) {
+      if (error instanceof Error && error.message === 'CREDIT_LIMIT_BELOW_USED') {
+        return { error: 'CREDIT_LIMIT_BELOW_USED' }
+      }
+      throw error
     }
   }
 

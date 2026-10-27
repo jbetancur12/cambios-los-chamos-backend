@@ -143,12 +143,16 @@ minoristaRouter.post(
       return res.status(400).json(ApiResponse.badRequest('El cupo de crédito debe ser mayor a 0'))
     }
 
-    const result = await minoristaService.setCreditLimit(minoristaId, creditLimit)
+    const result = await minoristaService.setCreditLimit(minoristaId, creditLimit, user)
 
     if ('error' in result) {
       switch (result.error) {
         case 'MINORISTA_NOT_FOUND':
           return res.status(404).json(ApiResponse.notFound('Minorista', minoristaId))
+        case 'CREDIT_LIMIT_BELOW_USED':
+          return res
+            .status(400)
+            .json(ApiResponse.badRequest('El cupo no puede ser menor a lo que el minorista ya usó (su deuda)'))
       }
     }
 
