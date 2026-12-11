@@ -1,7 +1,8 @@
-import { Entity, PrimaryKey, Property, ManyToOne, Unique } from '@mikro-orm/core'
+import { Entity, PrimaryKey, Property, ManyToOne, Unique, Index } from '@mikro-orm/core'
 // Asumo que tienes una entidad User o Transferencista definida
 import { User } from './User' // Ajusta la ruta y el nombre si tu entidad de usuario es diferente
 
+@Index({ properties: ['user', 'updatedAt'] })
 @Entity({ tableName: 'user_fcm_tokens' })
 export class UserFcmToken {
   // ID primario (auto-generado)

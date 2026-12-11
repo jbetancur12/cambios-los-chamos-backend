@@ -25,6 +25,9 @@ export enum ExecutionType {
   RECARGA = 'RECARGA',
 }
 
+@Index({ properties: ['minorista', 'createdAt'] })
+@Index({ properties: ['transferencista', 'createdAt'] })
+@Index({ properties: ['completedAt'] })
 @Entity({ tableName: 'giros' })
 export class Giro {
   @PrimaryKey()

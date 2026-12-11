@@ -17,6 +17,8 @@ export enum MinoristaTransactionStatus {
   CANCELLED = 'CANCELLED', // Transacción cancelada (giro eliminado/devuelto antes de completarse)
 }
 
+@Index({ properties: ['minorista', 'createdAt'] })
+@Index({ properties: ['giro'] })
 @Entity({ tableName: 'minorista_transactions' })
 export class MinoristaTransaction {
   @PrimaryKey()
