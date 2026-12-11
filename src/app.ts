@@ -39,6 +39,7 @@ import { invoiceClientesRouter } from '@/api/invoiceClientes'
 import { inventoryRouter } from '@/api/inventory'
 import { whatsappWebhookRouter } from '@/api/whatsappWebhook'
 import { cobranzasRouter } from '@/api/cobranzas'
+import { monthlyClosingRouter } from '@/api/monthlyClosing'
 
 
 // Builds the Express app with all middleware and routes. Kept separate from startExpressServer
@@ -101,6 +102,7 @@ export const createApp = (DI: Awaited<ReturnType<typeof initDI>>) => {
   app.use('/inventory', inventoryRouter)
   app.use('/whatsapp', whatsappWebhookRouter)
   app.use('/cobranzas', cobranzasRouter)
+  app.use('/monthly-closing', monthlyClosingRouter)
 
   app.use('/', privateRoutesRouter)
 
