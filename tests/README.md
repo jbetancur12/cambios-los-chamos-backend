@@ -31,6 +31,8 @@ the improvement report. It does not break the run; when the bug is fixed the tes
 
 - `autenticacion.test.ts`: login, tokens de sesión y `GET /user/me`, cambio y recuperación de contraseña, y
   creación de usuarios.
+- `cierres-mensuales.test.ts`: la cuenta de cada mes, detección de descuadres, cierre en orden y una sola vez, bloqueo
+  de los movimientos de un mes cerrado y permisos.
 - `cobranzas.test.ts`: cálculo de cuotas y fechas, préstamos, pagos y cronograma, mora ("Por cobrar"), edición y
   anulación de préstamos, y clientes.
 - `cobranzas.seed.test.ts`: el seeder de datos de ejemplo de cobranzas (volumen, mora, pagos históricos,
