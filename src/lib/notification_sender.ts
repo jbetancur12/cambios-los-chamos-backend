@@ -1,6 +1,6 @@
 import admin from './admin_init'
 import { logger } from './logger'
-import { DI } from '@/di' // Asumo que tienes la inyección de dependencias global configurada
+import { DI } from '@/di'
 import { UserFcmToken } from '@/entities/UserFcmToken'
 import { FRONTEND_URL } from '@/settings'
 
@@ -12,21 +12,54 @@ const formatCurrency = (value: number) => {
   }).format(value)
 }
 
-async function getFcmTokensByUserId(userId: string): Promise<string[]> {
-  const tokenRepo = DI.em.getRepository(UserFcmToken)
+// Códigos con los que Firebase indica que un token ya no sirve y puede borrarse
+const INVALID_TOKEN_CODES = new Set([
+  'messaging/registration-token-not-registered',
+  'messaging/invalid-registration-token',
+])
 
+// Dispositivos por usuario que se conservan y reciben avisos (los usados más recientemente).
+// Firebase rechaza el envío completo si se le pasan más de 500 tokens.
+export const MAX_TOKENS_PER_USER = 20
+
+/**
+ * Envía un aviso a los dispositivos más recientes del usuario y borra los tokens que Firebase declara inválidos.
+ * Nunca lanza: un fallo del aviso no debe afectar a la operación que lo originó. Usa su propio EntityManager
+ * porque puede seguir corriendo cuando la petición ya respondió.
+ */
+export async function sendPushToUser(
+  userId: string,
+  message: Omit<admin.messaging.MulticastMessage, 'tokens'>
+): Promise<void> {
   try {
-    const tokenRecords = await tokenRepo.find({ user: { id: userId } })
+    const em = DI.orm.em.fork()
+    const records = await em.find(
+      UserFcmToken,
+      { user: userId },
+      { orderBy: { updatedAt: 'DESC', id: 'DESC' }, limit: MAX_TOKENS_PER_USER }
+    )
+    if (records.length === 0) return
 
-    // Extrae solo el valor del token (fcmToken) en un array de strings.
-    const tokens = tokenRecords.map((r) => r.fcmToken)
+    const tokens = records.map((r) => r.fcmToken)
+    const response = await admin.messaging().sendEachForMulticast({ ...message, tokens })
+    logger.info(`[FCM] Usuario ${userId}: ${response.successCount} enviadas, ${response.failureCount} fallidas`)
 
-    logger.debug(`[FCM-DB] Encontrados ${tokens.length} token(s) para el usuario ${userId}.`)
+    // Solo se borran los tokens que Firebase declara inválidos; un fallo pasajero (servidor no disponible,
+    // cuota, error interno) no debe borrar un token que sigue funcionando.
+    const invalidTokens: string[] = []
+    response.responses.forEach((r, i) => {
+      if (r.success) return
+      const code = r.error?.code ?? 'desconocido'
+      if (INVALID_TOKEN_CODES.has(code)) invalidTokens.push(tokens[i])
+      else logger.warn({ code, userId }, '[FCM] Falló el envío a un token; se conserva (no es un token inválido)')
+    })
 
-    return tokens
+    if (invalidTokens.length > 0) {
+      await em.nativeDelete(UserFcmToken, { fcmToken: { $in: invalidTokens } })
+      logger.info(`[FCM] Eliminados ${invalidTokens.length} tokens inválidos.`)
+    }
   } catch (error) {
-    logger.error({ error }, `[FCM-DB] Error al buscar tokens para el usuario ${userId}`)
-    return []
+    logger.error({ error, userId }, '[FCM] Error enviando la notificación')
   }
 }
 
@@ -36,15 +69,6 @@ export async function sendGiroAssignedNotification(
   amountBs: number,
   executionType: string = 'Giro'
 ): Promise<void> {
-  logger.info(`[FCM-SENDER] Iniciando envío de notificación a usuario ${userId}`)
-  const fcmTokens = await getFcmTokensByUserId(userId)
-
-  // Omitido: No se encontraron tokens
-  if (fcmTokens.length === 0) {
-    return
-  }
-  logger.info(`[FCM-SENDER] Se enviará a ${fcmTokens.length} tokens.`)
-
   const title = executionType === 'PAGO_MOVIL' ? '💸 Nuevo Pago Móvil' : `💸 Nuevo ${executionType} Asignado`
 
   // Clean up execution type for display if needed
@@ -53,7 +77,7 @@ export async function sendGiroAssignedNotification(
   else if (executionType === 'RECARGA') displayType = 'recarga'
   else if (executionType === 'TRANSFERENCIA') displayType = 'giro'
 
-  const message: admin.messaging.MulticastMessage = {
+  await sendPushToUser(userId, {
     notification: {
       title: title,
       body: `Se te ha asignado un nuevo ${displayType} por ${formatCurrency(amountBs)}. ¡Procésalo ahora!`,
@@ -64,8 +88,6 @@ export async function sendGiroAssignedNotification(
       tipo: 'giro_asignado',
       execution_type: executionType,
     },
-
-    tokens: fcmTokens, // Array de tokens a los que se enviará el mensaje
     webpush: {
       headers: {
         Urgency: 'high',
@@ -73,53 +95,9 @@ export async function sendGiroAssignedNotification(
       notification: {
         icon: `${FRONTEND_URL}/icons/icon-192x192.png`,
         badge: `${FRONTEND_URL}/icons/icon-192x192.png`,
+        // Mismo tag que usa el service worker: así el aviso se ve una sola vez
+        tag: giroId,
       },
     },
-  }
-
-  try {
-    const response = await admin.messaging().sendEachForMulticast(message)
-    logger.info(`[FCM] ${response.successCount} enviadas, ${response.failureCount} fallidas`)
-
-    const toDelete: string[] = []
-
-    response.responses.forEach((r, i) => {
-      if (r.error) {
-        const code = r.error.code
-        const msg = r.error.message
-
-        // Errores esperados (tokens inválidos), logging nivel WARN o INFO
-        if (
-          code === 'messaging/invalid-argument' ||
-          code === 'messaging/registration-token-not-registered' ||
-          code === 'messaging/unregistered'
-        ) {
-          // SILENCED: User requested to remove this log
-          // logger.warn(`[FCM-CLEANUP] Token inválido detectado (${code}). Se eliminará.`)
-          toDelete.push(fcmTokens[i])
-        } else {
-          // Otros errores reales
-          logger.error({ code, msg }, `[FCM-ERROR] Error enviando a token ${fcmTokens[i].substring(0, 10)}...`)
-        }
-      }
-    })
-    if (toDelete.length > 0) {
-      await removeInvalidTokens(toDelete)
-    }
-  } catch (error) {
-    logger.error({ error }, `[FCM] ERROR CRÍTICO al enviar el lote de notificaciones`)
-    throw error
-  }
-}
-
-async function removeInvalidTokens(tokens: string[]): Promise<void> {
-  const tokenRepo = DI.em.getRepository(UserFcmToken)
-
-  try {
-    await tokenRepo.nativeDelete({ fcmToken: { $in: tokens } })
-    await DI.em.flush()
-    logger.info(`[FCM-CLEANUP] ${tokens.length} tokens eliminados con éxito.`)
-  } catch (error) {
-    logger.error({ error }, '[FCM-CLEANUP] Error al eliminar tokens inválidos')
-  }
+  })
 }

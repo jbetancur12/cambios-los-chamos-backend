@@ -54,6 +54,28 @@ export class GiroService {
   }
 
   /**
+   * Avisa al transferencista asignado sin esperar la respuesta de Firebase. Debe llamarse con el giro ya guardado:
+   * dentro de la transacción, la espera retenía el saldo del minorista y la fila de turnos de los demás giros.
+   */
+  private notifyAssignedTransferencista(giro: Giro): void {
+    const userId = giro.transferencista?.user?.id
+    if (!userId) return
+    sendGiroAssignedNotification(userId, giro.id, giro.amountBs, giro.executionType).catch((error) =>
+      logger.error({ error }, `[GIRO] Error avisando al transferencista (giroId: ${giro.id})`)
+    )
+  }
+
+  /** Avisa al minorista que su giro fue devuelto, sin esperar a Firebase y con la devolución ya guardada. */
+  private notifyGiroReturned(giro: Giro): void {
+    const userId = giro.minorista?.user?.id
+    if (!userId) return
+    const body = `Su giro a ${giro.beneficiaryName} por Bs ${giro.amountBs.toFixed(2)} ha sido devuelto.`
+    notificationService
+      .sendNotificationToUser(userId, 'Giro Devuelto', body, { giroId: giro.id, type: 'REFUND' })
+      .catch((error) => logger.error({ error }, `[GIRO] Error avisando la devolución (giroId: ${giro.id})`))
+  }
+
+  /**
    * Guarda la sugerencia de beneficiario; un fallo aquí nunca debe afectar al giro ya creado.
    */
   private async saveBeneficiarySuggestionSafe(
@@ -285,16 +307,6 @@ export class GiroService {
           await em.flush()
         }
 
-        // Enviar notificación después de que la transacción se complete exitosamente
-        // NOTA: Esto es side-effect, idealmente debería estar fuera, pero necesitamos los datos del giro
-        // Se ejecutará solo si el commit es exitoso si usamos afterCommit hooks, pero aquí es directo.
-        // Si falla el commit, la notificación se envió (riesgo menor).
-        logger.info(
-          `[GIRO-SERVICE] Intentando enviar notificación al transferencista ${assigned.user.id} para giro ${giro.id}`
-        )
-        await sendGiroAssignedNotification(assigned.user.id, giro.id, giro.amountBs, giro.executionType)
-        logger.info(`[GIRO-SERVICE] Notificación enviada (o proceso completado) para giro ${giro.id}`)
-
         // Enviar correo electrónico al transferencista - DESHABILITADO POR SOLICITUD
         /*
         try {
@@ -338,6 +350,7 @@ export class GiroService {
         if ('error' in giro) {
           return giro
         }
+        this.notifyAssignedTransferencista(giro)
         await this.saveBeneficiarySuggestionSafe(createdBy.id, {
           beneficiaryName: data.beneficiaryName,
           beneficiaryId: data.beneficiaryId,
@@ -404,7 +417,9 @@ export class GiroService {
   }
 
   async returnGiro(giroId: string, reason: string, createdBy: User): Promise<ReturnGiroResult> {
-    return this.withGiroLock(giroId, () => this.returnGiroLocked(giroId, reason, createdBy))
+    const result = await this.withGiroLock(giroId, () => this.returnGiroLocked(giroId, reason, createdBy))
+    if (!('error' in result)) this.notifyGiroReturned(result)
+    return result
   }
 
   async deleteGiro(giroId: string, user: User): Promise<DeleteGiroResult> {
@@ -704,20 +719,6 @@ export class GiroService {
         await em.flush()
 
         logger.info(`[GIRO] Return completed successfully (giroId: ${giroId})`)
-
-        // ✨ Enviar notificación push al minorista (Side effect, errorsafe)
-        if (giro.minorista && giro.minorista.user) {
-          try {
-            const title = 'Giro Devuelto'
-            const body = `Su giro a ${giro.beneficiaryName} por Bs ${giro.amountBs.toFixed(2)} ha sido devuelto.`
-            await notificationService.sendNotificationToUser(giro.minorista.user.id, title, body, {
-              giroId: giro.id,
-              type: 'REFUND',
-            })
-          } catch (notifyError) {
-            logger.error({ notifyError }, `[GIRO] Error sending refund notification (giroId: ${giroId})`)
-          }
-        }
 
         return giro
       })
@@ -1440,13 +1441,6 @@ export class GiroService {
           await em.flush()
         }
 
-        // Enviar notificación (WebSocket)
-        logger.info(
-          `[GIRO-SERVICE] Intentando enviar notificación al transferencista ${assigned.user.id} para giro ${giro.id}`
-        )
-        await sendGiroAssignedNotification(assigned.user.id, giro.id, giro.amountBs, giro.executionType)
-        logger.info(`[GIRO-SERVICE] Notificación enviada (o proceso completado) para giro ${giro.id}`)
-
         // Enviar correo electrónico al transferencista
         /*
         try {
@@ -1482,6 +1476,10 @@ export class GiroService {
         }
         */
 
+        return giro
+      })
+      .then((giro) => {
+        this.notifyAssignedTransferencista(giro)
         return giro
       })
       .catch((error) => {
@@ -1622,13 +1620,6 @@ export class GiroService {
           await em.flush()
         }
 
-        // Enviar notificación (WebSocket)
-        logger.info(
-          `[GIRO-SERVICE] Intentando enviar notificación al transferencista ${assigned.user.id} para giro ${giro.id}`
-        )
-        await sendGiroAssignedNotification(assigned.user.id, giro.id, giro.amountBs, giro.executionType)
-        logger.info(`[GIRO-SERVICE] Notificación enviada (o proceso completado) para giro ${giro.id}`)
-
         // Enviar correo electrónico al transferencista
         /*
         try {
@@ -1672,6 +1663,7 @@ export class GiroService {
         if ('error' in giro) {
           return giro
         }
+        this.notifyAssignedTransferencista(giro)
         const contact = data.contactoEnvia?.trim()
         await this.saveBeneficiarySuggestionSafe(createdBy.id, {
           beneficiaryName: contact && contact !== 'NA' && contact !== 'Sistema' ? contact : 'Pago Móvil',
@@ -1973,7 +1965,7 @@ export class GiroService {
     await DI.em.persistAndFlush(giro)
 
     // Notificar al nuevo transferencista
-    await sendGiroAssignedNotification(newTransferencista.user.id, giro.id, giro.amountBs, giro.executionType)
+    this.notifyAssignedTransferencista(giro)
 
     // Log
     logger.info(
