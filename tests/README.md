@@ -47,6 +47,10 @@ the improvement report. It does not break the run; when the bug is fixed the tes
   valores).
 - `notificaciones.test.ts`: limpieza de tokens FCM: solo se borran los tokens que Firebase declara inválidos o no
   registrados, no los fallos pasajeros ni los de otro usuario.
+- `reglas-credito.test.ts`: las reglas del crédito del minorista: el giro descuenta y suma el 5%, un giro no puede
+  superar disponible + saldo a favor (también en pago móvil y recarga), el saldo a favor se gasta primero, un
+  abono mayor a la deuda deja saldo a favor, cancelar devuelve todo, nunca hay deuda y saldo a favor a la vez
+  (con un giro y un pago simultáneos y una secuencia al azar con semilla fija).
 - `saldos-minorista.test.ts`: recargas y ajustes, pago de deuda, cupo de crédito y libro de movimientos.
 - `sugerencias.test.ts`: guardado, lista y búsqueda de sugerencias de beneficiarios por usuario, API, guardado al
   crear el giro y registro de auditoría.

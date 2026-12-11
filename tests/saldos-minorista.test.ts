@@ -183,18 +183,17 @@ describe('Saldos del minorista: recargas, ajustes, pago de deuda, cupo y libro d
       assert.deepEqual(await estado(w.m.minorista.id), { disponible: 100_000, aFavor: 0, cupo: 100_000 })
     })
 
-    dbTest('pagar más que la deuda manda el exceso al saldo a favor y lo deja en dos movimientos', async () => {
+    dbTest('pagar más que la deuda manda el exceso al saldo a favor, todo en un solo movimiento', async () => {
       const w = await escenario({ availableCredit: 60_000 })
 
       await pagar({ as: w.admin }, w.m.minorista.id, 50_000)
 
       assert.deepEqual(await estado(w.m.minorista.id), { disponible: 100_000, aFavor: 10_000, cupo: 100_000 })
       const movimientos = await libro(w.m.minorista.id)
-      assert.equal(movimientos.length, 2, 'uno por la deuda y otro por el exceso')
-      assert.deepEqual(
-        movimientos.map((t) => Number(t.amount)).sort((a, b) => a - b),
-        [10_000, 40_000]
-      )
+      assert.equal(movimientos.length, 1, 'un pago es un solo movimiento: ya no se parte en deuda y exceso')
+      assert.equal(Number(movimientos[0].amount), 50_000)
+      assert.equal(Number(movimientos[0].availableCredit), 100_000)
+      assert.equal(Number(movimientos[0].currentBalanceInFavor), 10_000)
     })
 
     dbTest('un minorista puede pagar su propia deuda', async () => {
@@ -270,32 +269,71 @@ describe('Saldos del minorista: recargas, ajustes, pago de deuda, cupo y libro d
       assert.deepEqual(await estado(w.m.minorista.id), { disponible: 10_000, aFavor: 0, cupo: 50_000 })
     })
 
-    dbTest(
-      'no se puede bajar el cupo por debajo de lo que el minorista ya usó',
-      async () => {
-        const w = await escenario({ availableCredit: 60_000 }) // usado: 40,000
+    dbTest('no se puede bajar el cupo por debajo de lo que el minorista ya usó, y no cambia nada', async () => {
+      const w = await escenario({ availableCredit: 60_000 }) // usado: 40,000
 
-        const res = await cambiarCupo({ as: w.admin }, w.m.minorista.id, 30_000)
+      const res = await cambiarCupo({ as: w.admin }, w.m.minorista.id, 30_000)
 
-        assert.equal(res.status, 400)
-        assert.ok((await estado(w.m.minorista.id)).disponible >= 0)
-      },
-      { todo: 'Bug conocido: con un cupo menor a lo usado, el crédito disponible queda negativo sin ningún aviso' }
-    )
+      assert.equal(res.status, 400)
+      assert.deepEqual(await estado(w.m.minorista.id), { disponible: 60_000, aFavor: 0, cupo: 100_000 })
+      assert.equal((await libro(w.m.minorista.id)).length, 0, 'un cambio rechazado no deja movimiento')
+    })
 
-    dbTest(
-      'cambiar el cupo deja un movimiento en el libro',
-      async () => {
-        const w = await escenario({ availableCredit: 60_000 })
+    dbTest('se puede bajar el cupo justo hasta lo usado: el disponible queda en cero', async () => {
+      const w = await escenario({ availableCredit: 60_000 }) // usado: 40,000
 
-        await cambiarCupo({ as: w.admin }, w.m.minorista.id, 150_000)
+      const res = await cambiarCupo({ as: w.admin }, w.m.minorista.id, 40_000)
 
-        assert.equal((await libro(w.m.minorista.id)).length, 1, 'el cambio de saldo debe quedar registrado')
-      },
-      {
-        todo: 'Hueco: setCreditLimit cambia el crédito disponible sin dejar ningún movimiento, así que el libro ya no explica el saldo',
-      }
-    )
+      assert.equal(res.status, 200)
+      assert.deepEqual(await estado(w.m.minorista.id), { disponible: 0, aFavor: 0, cupo: 40_000 })
+    })
+
+    dbTest('cambiar el cupo deja un movimiento en el libro con quién lo hizo y el cambio', async () => {
+      const w = await escenario({ availableCredit: 60_000 })
+
+      await cambiarCupo({ as: w.admin }, w.m.minorista.id, 150_000)
+
+      const movimientos = await libro(w.m.minorista.id)
+      assert.equal(movimientos.length, 1, 'el cambio de saldo debe quedar registrado')
+      const [m] = movimientos
+      assert.equal(m.type, MinoristaTransactionType.ADJUSTMENT)
+      assert.equal(Number(m.amount), 50_000, 'el cupo subió 50,000')
+      assert.equal(Number(m.previousAvailableCredit), 60_000)
+      assert.equal(Number(m.availableCredit), 110_000)
+      assert.equal(m.createdBy.id, w.admin.id)
+      assert.match(m.description ?? '', /100000.*150000/)
+    })
+
+    dbTest('al bajar el cupo, el movimiento es negativo y la deuda no cambia', async () => {
+      const w = await escenario({ availableCredit: 60_000 }) // deuda 40,000
+
+      await cambiarCupo({ as: w.admin }, w.m.minorista.id, 70_000)
+
+      const e = await estado(w.m.minorista.id)
+      assert.equal(e.cupo - e.disponible - e.aFavor, 40_000, 'la deuda sigue en 40,000')
+      const [m] = await libro(w.m.minorista.id)
+      assert.equal(Number(m.amount), -30_000)
+      assert.equal(Number(m.availableCredit), 30_000)
+    })
+
+    dbTest('poner el mismo cupo no deja ningún movimiento', async () => {
+      const w = await escenario({ availableCredit: 60_000 })
+
+      const res = await cambiarCupo({ as: w.admin }, w.m.minorista.id, 100_000)
+
+      assert.equal(res.status, 200)
+      assert.equal((await libro(w.m.minorista.id)).length, 0)
+    })
+
+    dbTest('con saldo a favor, subir el cupo suma crédito nuevo y no toca el saldo a favor', async () => {
+      const w = await escenario({ creditBalance: 30_000 }) // fondos 130,000
+
+      await cambiarCupo({ as: w.admin }, w.m.minorista.id, 120_000)
+
+      assert.deepEqual(await estado(w.m.minorista.id), { disponible: 120_000, aFavor: 30_000, cupo: 120_000 })
+      const [m] = await libro(w.m.minorista.id)
+      assert.equal(Number(m.currentBalanceInFavor), 30_000)
+    })
 
     dbTest('exige un cupo mayor a cero', async () => {
       const w = await escenario()

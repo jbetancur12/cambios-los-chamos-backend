@@ -1,5 +1,5 @@
 import { DI } from '@/di'
-import { GiroStatus } from '@/entities/Giro'
+import { Giro, GiroStatus } from '@/entities/Giro'
 import { MinoristaTransactionType } from '@/entities/MinoristaTransaction'
 import { BankAccountTransactionType } from '@/entities/BankAccountTransaction'
 import { logger } from '@/lib/logger'
@@ -136,6 +136,11 @@ export interface InventoryProfitReport {
   salesByPaymentMethod: PaymentMethodBreakdown[]
 }
 
+// Un giro cancelado o devuelto se reembolsa al minorista y su ganancia se anula: no cuenta en los totales
+const countsProfit = (g: Giro) => g.status !== GiroStatus.CANCELADO && g.status !== GiroStatus.DEVUELTO
+const systemProfitOf = (g: Giro) => (countsProfit(g) ? g.systemProfit || 0 : 0)
+const minoristaProfitOf = (g: Giro) => (countsProfit(g) ? g.minoristaProfit || 0 : 0)
+
 export class ReportService {
   /**
    * Ajusta las fechas de UTC a la zona horaria local del servidor
@@ -168,8 +173,8 @@ export class ReportService {
     })
 
     // Calculate Giro Metrics
-    const totalProfit = giros.reduce((sum, g) => sum + (g.systemProfit || 0), 0)
-    const totalMinoristaProfit = giros.reduce((sum, g) => sum + (g.minoristaProfit || 0), 0)
+    const totalProfit = giros.reduce((sum, g) => sum + systemProfitOf(g), 0)
+    const totalMinoristaProfit = giros.reduce((sum, g) => sum + minoristaProfitOf(g), 0)
     const totalAmountCOP = giros.reduce((sum, g) => sum + (g.amountInput || 0), 0)
     const totalAmountVES = giros.reduce((sum, g) => sum + (g.amountBs || 0), 0)
 
@@ -186,7 +191,7 @@ export class ReportService {
       const existing = statusMap.get(g.status) || { count: 0, profit: 0 }
       statusMap.set(g.status, {
         count: existing.count + 1,
-        profit: existing.profit + (g.systemProfit || 0),
+        profit: existing.profit + systemProfitOf(g),
       })
     })
 
@@ -221,7 +226,7 @@ export class ReportService {
     giros.forEach((g) => {
       const dateStr = g.createdAt.toISOString().split('T')[0]
       const existing = dateMap.get(dateStr) || 0
-      dateMap.set(dateStr, existing + (g.systemProfit || 0))
+      dateMap.set(dateStr, existing + systemProfitOf(g))
     })
 
     // Convert to sorted array
@@ -232,7 +237,7 @@ export class ReportService {
       }))
       .sort((a, b) => a.date.localeCompare(b.date))
 
-    const totalProfit = giros.reduce((sum, g) => sum + (g.systemProfit || 0), 0)
+    const totalProfit = giros.reduce((sum, g) => sum + systemProfitOf(g), 0)
     const completedGiros = giros.filter((g) => g.status === GiroStatus.COMPLETADO).length
     const totalGiros = giros.length
     const averageProfitPerGiro = completedGiros > 0 ? totalProfit / completedGiros : 0
@@ -260,7 +265,7 @@ export class ReportService {
         createdAt: { $gte: adjustedFrom, $lte: adjustedTo },
       })
 
-      const totalProfit = giros.reduce((sum, g) => sum + (g.minoristaProfit || 0), 0)
+      const totalProfit = giros.reduce((sum, g) => sum + minoristaProfitOf(g), 0)
 
       minoristasProfits.push({
         minoristaId: minorista.id,
@@ -357,7 +362,7 @@ export class ReportService {
     })
 
     const totalMoneyTransferred = giros.reduce((sum, g) => sum + (g.amountInput || 0), 0)
-    const totalProfit = giros.reduce((sum, g) => sum + (g.minoristaProfit || 0), 0)
+    const totalProfit = giros.reduce((sum, g) => sum + minoristaProfitOf(g), 0)
     const completedGiros = giros.filter((g) => g.status === GiroStatus.COMPLETADO).length
     const totalGiros = giros.length
     const averageProfitPerGiro = completedGiros > 0 ? totalProfit / completedGiros : 0
@@ -369,7 +374,7 @@ export class ReportService {
       statusMap.set(g.status, {
         count: existing.count + 1,
         totalAmount: existing.totalAmount + (g.amountInput || 0),
-        totalProfit: existing.totalProfit + (g.minoristaProfit || 0),
+        totalProfit: existing.totalProfit + minoristaProfitOf(g),
       })
     })
 
@@ -414,7 +419,7 @@ export class ReportService {
       const existing = dateMap.get(dateStr) || { moneyTransferred: 0, profit: 0 }
       dateMap.set(dateStr, {
         moneyTransferred: existing.moneyTransferred + (g.amountInput || 0),
-        profit: existing.profit + (g.minoristaProfit || 0),
+        profit: existing.profit + minoristaProfitOf(g),
       })
     })
 
@@ -428,7 +433,7 @@ export class ReportService {
       .sort((a, b) => a.date.localeCompare(b.date))
 
     const totalMoneyTransferred = giros.reduce((sum, g) => sum + (g.amountInput || 0), 0)
-    const totalProfit = giros.reduce((sum, g) => sum + (g.minoristaProfit || 0), 0)
+    const totalProfit = giros.reduce((sum, g) => sum + minoristaProfitOf(g), 0)
     const completedGiros = giros.filter((g) => g.status === GiroStatus.COMPLETADO).length
     const totalGiros = giros.length
     const averageProfitPerGiro = completedGiros > 0 ? totalProfit / completedGiros : 0
